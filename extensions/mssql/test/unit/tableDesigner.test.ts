@@ -503,4 +503,58 @@ suite("TableDesignerWebviewController tests", () => {
             "publishState should be set to NotStarted",
         ).to.equal(td.LoadState.NotStarted);
     });
+
+    suite("restore prompt after close", () => {
+        const restorePromptEnabled = (designerController: TableDesignerWebviewController) =>
+            (designerController as any)._options.showRestorePromptAfterClose as boolean;
+
+        async function createNewTableDesigner(): Promise<TableDesignerWebviewController> {
+            const tablesFolderNode = sandbox.createStubInstance(TreeNodeInfo);
+            sandbox.stub(tablesFolderNode, "nodeType").get(() => "Folder");
+            sandbox.stub(tablesFolderNode, "nodePath").get(() => "localhost,1433/Databases/Tables");
+            sandbox
+                .stub(tablesFolderNode, "connectionProfile")
+                .get(() => ({ ...treeNode.connectionProfile }) as any);
+            const newTableController = new TableDesignerWebviewController(
+                mockContext,
+                mockTableDesignerService,
+                mockConnectionManager,
+                mockSqlDocumentService,
+                tablesFolderNode,
+            );
+            newTableController.revealToForeground();
+            await (newTableController as any).initialize();
+            return newTableController;
+        }
+
+        test("is not shown for a new table that has not been edited", async () => {
+            const newTableController = await createNewTableDesigner();
+
+            expect(mockTableDesignerService.initializeTableDesigner).to.have.been.calledWith(
+                sinon.match({ tableInfo: sinon.match({ isNewTable: true }) }),
+            );
+            expect(restorePromptEnabled(newTableController)).to.be.false;
+        });
+
+        test("is shown for a new table once it has been edited", async () => {
+            const newTableController = await createNewTableDesigner();
+            mockTableDesignerService.processTableEdit.resolves({
+                issues: [],
+                view: {},
+                viewModel: {},
+                isValid: true,
+            } as td.DesignerEditResult<td.TableDesignerView>);
+
+            await newTableController["_reducerHandlers"].get("processTableEdit")(
+                newTableController.state,
+                mockPayload,
+            );
+
+            expect(restorePromptEnabled(newTableController)).to.be.true;
+        });
+
+        test("is not shown for an existing table that has not been edited", () => {
+            expect(restorePromptEnabled(controller)).to.be.false;
+        });
+    });
 });
