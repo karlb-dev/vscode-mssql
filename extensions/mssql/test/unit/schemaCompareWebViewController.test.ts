@@ -1765,6 +1765,272 @@ suite("SchemaCompareWebViewController Tests", () => {
         publishProjectChangesStub.restore();
     });
 
+    suite("remembered exclusions (#23245)", () => {
+        const sqlTableType = "Microsoft.Data.Tools.Schema.Sql.SchemaModel.SqlTable";
+        // How SSDT and the service write an excluded object's type in an .scmp file.
+        const sqlTableTypeInScmpFile = `${sqlTableType}, Microsoft.Data.Tools.Schema.Sql, Version=170.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a`;
+        const success: mssql.SchemaCompareIncludeExcludeResult = {
+            success: true,
+            errorMessage: "",
+            affectedDependencies: [],
+            blockingDependencies: [],
+        };
+
+        function stubCompare(): sinon.SinonStub {
+            return sandbox.stub(scUtils, "compare").resolves({
+                operationId,
+                areEqual: false,
+                differences: structuredClone(differences),
+                success: true,
+                errorMessage: "",
+            });
+        }
+
+        function stateForCompare(base: SchemaCompareWebViewState): SchemaCompareWebViewState {
+            const state = base;
+            state.targetEndpointInfo = { ...targetEndpointInfo, connectionDetails: undefined };
+            return state;
+        }
+
+        async function runCompare(
+            state: SchemaCompareWebViewState,
+        ): Promise<SchemaCompareWebViewState> {
+            return controller["_reducerHandlers"].get("compare")(state, {
+                deploymentOptions,
+                sourceEndpointInfo: state.sourceEndpointInfo,
+                targetEndpointInfo: state.targetEndpointInfo,
+            });
+        }
+
+        function excludedNames(): string[] {
+            return getDifferences(controller)
+                .filter((difference) => !difference.included)
+                .map((difference) => difference.sourceValue.join("."));
+        }
+
+        async function saveAndGetExcludes(
+            state: SchemaCompareWebViewState,
+        ): Promise<{
+            source: mssql.SchemaCompareObjectId[];
+            target: mssql.SchemaCompareObjectId[];
+        }> {
+            sandbox.stub(scUtils, "showSaveDialogForScmp").resolves("/tmp/saved.scmp");
+            const saveScmpStub = sandbox
+                .stub(scUtils, "saveScmp")
+                .resolves({ success: true, errorMessage: "" });
+            await controller["_reducerHandlers"].get("saveScmp")(state, {});
+            expect(saveScmpStub).to.have.been.calledOnce;
+            return {
+                source: saveScmpStub.firstCall.args[5],
+                target: saveScmpStub.firstCall.args[6],
+            };
+        }
+
+        test("compare - excludes the objects that the opened .scmp file excludes", async () => {
+            stubCompare();
+            const includeExcludeNodeStub = sandbox
+                .stub(scUtils, "includeExcludeNode")
+                .resolves(success);
+            const state = stateForCompare(structuredClone(mockInitialState));
+            state.scmpSourceExcludes = [
+                { nameParts: ["dbo", "Products"], sqlObjectType: sqlTableTypeInScmpFile },
+            ];
+
+            const result = await runCompare(state);
+
+            expect(includeExcludeNodeStub).to.have.been.calledOnce;
+            const request = includeExcludeNodeStub.firstCall.args[2];
+            expect(request.includeRequest).to.be.false;
+            expect(request.comparisonId).to.equal(result.schemaCompareResult.comparisonId);
+            expect(request.diffEntry.sourceValue).to.deep.equal(["dbo", "Products"]);
+            expect(excludedNames()).to.deep.equal(["dbo.Products"]);
+        });
+
+        test("compare - an exclusion of another object type with the same name is not applied", async () => {
+            stubCompare();
+            const includeExcludeNodeStub = sandbox.stub(scUtils, "includeExcludeNode");
+            const state = stateForCompare(structuredClone(mockInitialState));
+            state.scmpSourceExcludes = [
+                {
+                    nameParts: ["dbo", "Products"],
+                    sqlObjectType: "Microsoft.Data.Tools.Schema.Sql.SchemaModel.SqlView",
+                },
+            ];
+
+            await runCompare(state);
+
+            expect(includeExcludeNodeStub).to.not.have.been.called;
+            expect(excludedNames()).to.be.empty;
+        });
+
+        test("compare - retries an exclusion that an included object blocked", async () => {
+            stubCompare();
+            let productsExcluded = false;
+            const includeExcludeNodeStub = sandbox
+                .stub(scUtils, "includeExcludeNode")
+                .callsFake(async (_operationId, _mode, request) => {
+                    const name = request.diffEntry.sourceValue.join(".");
+                    if (name === "dbo.Products") {
+                        productsExcluded = true;
+                        return success;
+                    }
+                    // dbo.Customers can only be excluded once dbo.Products is excluded.
+                    return productsExcluded
+                        ? success
+                        : { ...success, success: false, blockingDependencies: [] };
+                });
+            const showWarningMessageStub = sandbox.stub(vscode.window, "showWarningMessage");
+            const state = stateForCompare(structuredClone(mockInitialState));
+            state.scmpSourceExcludes = [
+                { nameParts: ["dbo", "Customers"], sqlObjectType: sqlTableTypeInScmpFile },
+                { nameParts: ["dbo", "Products"], sqlObjectType: sqlTableTypeInScmpFile },
+            ];
+
+            await runCompare(state);
+
+            expect(includeExcludeNodeStub).to.have.been.calledThrice;
+            expect(excludedNames()).to.have.members(["dbo.Customers", "dbo.Products"]);
+            expect(showWarningMessageStub).to.not.have.been.called;
+        });
+
+        test("compare - names the exclusions it couldn't apply", async () => {
+            stubCompare();
+            sandbox.stub(scUtils, "includeExcludeNode").resolves({ ...success, success: false });
+            const showWarningMessageStub = sandbox.stub(vscode.window, "showWarningMessage");
+            const state = stateForCompare(structuredClone(mockInitialState));
+            state.scmpSourceExcludes = [
+                { nameParts: ["dbo", "Products"], sqlObjectType: sqlTableTypeInScmpFile },
+            ];
+
+            const result = await runCompare(state);
+
+            expect(excludedNames()).to.be.empty;
+            expect(showWarningMessageStub).to.have.been.calledOnceWith(
+                locConstants.SchemaCompare.cannotExcludeEntry("dbo.Products"),
+            );
+            expect(result.schemaCompareResult.differenceCount).to.equal(differences.length);
+        });
+
+        test("compare again - keeps an object the user excluded excluded", async () => {
+            const includeExcludeNodeStub = sandbox
+                .stub(scUtils, "includeExcludeNode")
+                .resolves(success);
+            const seeded = seedDifferences(controller);
+            const handler = requestHandlers.get(SchemaCompareIncludeExcludeNodeRequest.type.method);
+            await handler({ comparisonId, id: 2, diffEntry: seeded[2], includeRequest: false });
+            expect(includeExcludeNodeStub).to.have.been.calledOnce;
+
+            stubCompare();
+            await runCompare(stateForCompare(controller.state));
+
+            expect(includeExcludeNodeStub).to.have.been.calledTwice;
+            expect(includeExcludeNodeStub.secondCall.args[2].diffEntry.sourceValue).to.deep.equal([
+                "dbo",
+                "Products",
+            ]);
+            expect(excludedNames()).to.deep.equal(["dbo.Products"]);
+        });
+
+        test("compare again - an object the user included again stays included", async () => {
+            const includeExcludeNodeStub = sandbox
+                .stub(scUtils, "includeExcludeNode")
+                .resolves(success);
+            const seeded = seedDifferences(controller);
+            controller.state.scmpSourceExcludes = [
+                { nameParts: ["dbo", "Products"], sqlObjectType: sqlTableTypeInScmpFile },
+            ];
+            seeded[2].included = false;
+            const handler = requestHandlers.get(SchemaCompareIncludeExcludeNodeRequest.type.method);
+            await handler({ comparisonId, id: 2, diffEntry: seeded[2], includeRequest: true });
+
+            stubCompare();
+            await runCompare(stateForCompare(controller.state));
+
+            expect(includeExcludeNodeStub, "only the user's include").to.have.been.calledOnce;
+            expect(excludedNames()).to.be.empty;
+            expect(controller.state.scmpSourceExcludes).to.be.empty;
+        });
+
+        test("saveScmp - writes the service's object type and keeps file exclusions that didn't match", async () => {
+            sandbox.stub(scUtils, "includeExcludeNode").resolves(success);
+            const seeded = seedDifferences(controller);
+            const notInThisComparison = {
+                nameParts: ["dbo", "Archive"],
+                sqlObjectType: sqlTableTypeInScmpFile,
+            };
+            controller.state.scmpSourceExcludes = [notInThisComparison];
+            const handler = requestHandlers.get(SchemaCompareIncludeExcludeNodeRequest.type.method);
+            await handler({ comparisonId, id: 2, diffEntry: seeded[2], includeRequest: false });
+
+            const saved = await saveAndGetExcludes(controller.state);
+
+            expect(saved.source).to.deep.equal([
+                // Before the fix this was "...SchemaModel.Table", which the service doesn't
+                // recognize, so the exclusion was silently dropped from the file.
+                { nameParts: ["dbo", "Products"], sqlObjectType: sqlTableType },
+                notInThisComparison,
+            ]);
+            expect(saved.target).to.deep.equal([]);
+        });
+
+        test("switchEndpoints - moves exclusions to the other side", async () => {
+            sandbox.stub(scUtils, "includeExcludeNode").resolves(success);
+            const seeded = seedDifferences(controller);
+            const fromFile = {
+                nameParts: ["dbo", "Archive"],
+                sqlObjectType: sqlTableTypeInScmpFile,
+            };
+            controller.state.scmpSourceExcludes = [fromFile];
+            const handler = requestHandlers.get(SchemaCompareIncludeExcludeNodeRequest.type.method);
+            await handler({ comparisonId, id: 2, diffEntry: seeded[2], includeRequest: false });
+
+            const state = controller.state;
+            await controller["_reducerHandlers"].get("switchEndpoints")(state, {
+                newSourceEndpointInfo: targetEndpointInfo,
+                newTargetEndpointInfo: databaseSourceEndpointInfo,
+            });
+
+            expect(state.originalSourceExcludes.size).to.equal(0);
+            expect(state.scmpSourceExcludes).to.be.empty;
+            expect(state.scmpTargetExcludes).to.deep.equal([fromFile]);
+            const saved = await saveAndGetExcludes(state);
+            expect(saved.source).to.deep.equal([]);
+            expect(saved.target).to.deep.equal([
+                { nameParts: ["dbo", "Products"], sqlObjectType: sqlTableType },
+                fromFile,
+            ]);
+        });
+
+        test("openScmp - loads the file's exclusions and forgets earlier ones", async () => {
+            sandbox.stub(scUtils, "showOpenDialogForScmp").resolves("/tmp/test.scmp");
+            const excluded = {
+                nameParts: ["dbo", "Products"],
+                sqlObjectType: sqlTableTypeInScmpFile,
+            };
+            sandbox.stub(scUtils, "openScmp").resolves({
+                success: true,
+                errorMessage: "",
+                sourceEndpointInfo,
+                targetEndpointInfo,
+                originalTargetName: "master",
+                originalTargetServerName: "localhost,1433",
+                originalConnectionString: "",
+                deploymentOptions,
+                excludedSourceElements: [excluded],
+                excludedTargetElements: undefined as unknown as mssql.SchemaCompareObjectId[],
+            });
+            const state = structuredClone(mockInitialState);
+            state.originalSourceExcludes.set("earlier", structuredClone(differences[0]));
+
+            const result = await controller["_reducerHandlers"].get("openScmp")(state, {});
+
+            expect(result.scmpSourceExcludes).to.deep.equal([excluded]);
+            expect(result.scmpTargetExcludes).to.deep.equal([]);
+            expect(result.originalSourceExcludes.size).to.equal(0);
+            expect(result.originalTargetExcludes.size).to.equal(0);
+        });
+    });
+
     test("cancel reducer - comparison result arriving after cancel - is discarded", async () => {
         let resolveCompare: (result: mssql.SchemaCompareResult) => void;
         let markCompareStarted: () => void;

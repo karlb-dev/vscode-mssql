@@ -1124,6 +1124,16 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
             state.sourceEndpointInfo = payload.newSourceEndpointInfo;
             state.targetEndpointInfo = payload.newTargetEndpointInfo;
             state.endpointsSwitched = true;
+            // Source objects are now target objects and the other way round, so the
+            // exclusions move with them.
+            [state.scmpSourceExcludes, state.scmpTargetExcludes] = [
+                state.scmpTargetExcludes,
+                state.scmpSourceExcludes,
+            ];
+            [state.originalSourceExcludes, state.originalTargetExcludes] = [
+                this.swapExclusionSides(state.originalTargetExcludes),
+                this.swapExclusionSides(state.originalSourceExcludes),
+            ];
             this.clearSchemaCompareResult(state);
 
             this.updateState(state);
@@ -1790,6 +1800,11 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
                     );
                     this.differences[payload.id].included = payload.includeRequest;
                     updates.push({ id: payload.id, included: payload.includeRequest });
+                    this.rememberInclusion(
+                        this.state,
+                        this.differences[payload.id],
+                        payload.includeRequest,
+                    );
 
                     this.logger.debug(
                         `Updating ${result.affectedDependencies?.length || 0} affected dependencies in the UI state - OperationId: ${this.operationId}`,
@@ -1811,6 +1826,11 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
                                 );
                             }
                             this.differences[index].included = payload.includeRequest;
+                            this.rememberInclusion(
+                                this.state,
+                                this.differences[index],
+                                payload.includeRequest,
+                            );
                             if (!updates.some((update) => update.id === index)) {
                                 updates.push({ id: index, included: payload.includeRequest });
                             }
@@ -2075,6 +2095,9 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
                         const included = includedById.get(id);
                         return included === undefined ? difference : { ...difference, included };
                     });
+                    this.differences.forEach((difference) =>
+                        this.rememberInclusion(this.state, difference, difference.included),
+                    );
 
                     const includedCount = includedAfter;
                     const excludedCount = count - includedCount;
@@ -2291,8 +2314,10 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
             this.logger.debug(
                 `Loading excluded elements - source: ${result.excludedSourceElements?.length || 0}, target: ${result.excludedTargetElements?.length || 0} - OperationId: ${this.operationId}`,
             );
-            state.scmpSourceExcludes = result.excludedSourceElements;
-            state.scmpTargetExcludes = result.excludedTargetElements;
+            state.scmpSourceExcludes = result.excludedSourceElements ?? [];
+            state.scmpTargetExcludes = result.excludedTargetElements ?? [];
+            state.originalSourceExcludes = new Map<string, DiffEntry>();
+            state.originalTargetExcludes = new Map<string, DiffEntry>();
             state.sourceTargetSwitched =
                 result.originalTargetName !== state.targetEndpointInfo.databaseName;
 
@@ -2348,11 +2373,15 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
                 `Saving schema comparison to: ${saveFilePath} - OperationId: ${this.operationId}`,
             );
 
-            const sourceExcludes: mssql.SchemaCompareObjectId[] = this.convertExcludesToObjectIds(
+            const sourceExcludes: mssql.SchemaCompareObjectId[] = this.getExcludesToSave(
                 state.originalSourceExcludes,
+                state.scmpSourceExcludes,
+                "source",
             );
-            const targetExcludes: mssql.SchemaCompareObjectId[] = this.convertExcludesToObjectIds(
+            const targetExcludes: mssql.SchemaCompareObjectId[] = this.getExcludesToSave(
                 state.originalTargetExcludes,
+                state.scmpTargetExcludes,
+                "target",
             );
 
             this.logger.debug(
@@ -2832,6 +2861,12 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
         );
         this.differences = finalDifferences;
         this.differenceServiceIndices = serviceIndices;
+
+        await this.applyRememberedExclusions(state, schemaCompareGeneration);
+        if (schemaCompareGeneration !== this.schemaCompareGeneration) {
+            return state;
+        }
+
         state.schemaCompareResult = {
             comparisonId: schemaCompareGeneration,
             areEqual: result.areEqual,
@@ -3136,20 +3171,285 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
     }
 
     /**
-     * Converts excluded diff entries into object ids which are needed to save them in an scmp
+     * Excludes the differences that the opened .scmp file, or the user in an earlier comparison,
+     * excluded. Runs before the result reaches the webview, and tells the service too so that
+     * Apply and Generate Script leave these objects out.
      */
-    private convertExcludesToObjectIds(
-        excludedDiffEntries: Map<string, mssql.DiffEntry>,
+    private async applyRememberedExclusions(
+        state: SchemaCompareWebViewState,
+        comparisonId: number,
+    ): Promise<void> {
+        let pending = this.differences
+            .map((_difference, id) => id)
+            .filter(
+                (id) =>
+                    this.differences[id].included &&
+                    this.isRememberedExclusion(state, this.differences[id]),
+            );
+        if (pending.length === 0) {
+            return;
+        }
+
+        this.logger.debug(
+            `Applying ${pending.length} remembered exclusions - OperationId: ${this.operationId}`,
+        );
+
+        const previousOperation = this._includeExcludeNodeQueue;
+        let releaseQueue!: () => void;
+        this._includeExcludeNodeQueue = new Promise<void>((resolve) => {
+            releaseQueue = resolve;
+        });
+        await previousOperation;
+
+        try {
+            // An object can't be excluded while an included object depends on it, so retry the
+            // ones that failed until a pass excludes nothing more (e.g. a view before its table).
+            let excludedAny = true;
+            while (pending.length > 0 && excludedAny) {
+                excludedAny = false;
+                const failed: number[] = [];
+                for (const id of pending) {
+                    const difference = this.differences[id];
+                    if (!difference.included) {
+                        continue;
+                    }
+
+                    let result: mssql.SchemaCompareIncludeExcludeResult | undefined;
+                    try {
+                        result = await includeExcludeNode(
+                            this.operationId,
+                            TaskExecutionMode.execute,
+                            { comparisonId, id, diffEntry: difference, includeRequest: false },
+                            this.schemaCompareService,
+                            this.logger,
+                        );
+                    } catch (error) {
+                        this.logger.warn(
+                            `Failed to apply a remembered exclusion: ${getErrorMessage(error)} - OperationId: ${this.operationId}`,
+                        );
+                    }
+
+                    if (comparisonId !== this.schemaCompareGeneration) {
+                        return;
+                    }
+
+                    if (!result?.success) {
+                        failed.push(id);
+                        continue;
+                    }
+
+                    excludedAny = true;
+                    difference.included = false;
+                    this.rememberInclusion(state, difference, false);
+                    result.affectedDependencies?.forEach((dependency) => {
+                        const index = this.findDifferenceIndex(dependency);
+                        if (index !== -1) {
+                            this.differences[index].included = false;
+                            this.rememberInclusion(state, this.differences[index], false);
+                        }
+                    });
+                }
+                pending = failed;
+            }
+        } finally {
+            releaseQueue();
+        }
+
+        if (pending.length > 0) {
+            const names = pending
+                .map((id) => this.getDifferenceDisplayName(this.differences[id]))
+                .join(", ");
+            this.logger.warn(
+                `Could not apply ${pending.length} remembered exclusions - OperationId: ${this.operationId}`,
+            );
+            void vscode.window.showWarningMessage(
+                locConstants.SchemaCompare.cannotExcludeEntry(names),
+            );
+        }
+    }
+
+    /**
+     * Whether a difference is excluded by the opened .scmp file or by the user in an earlier
+     * comparison. Matches on the object's name and type on each side of the comparison.
+     */
+    private isRememberedExclusion(
+        state: SchemaCompareWebViewState,
+        difference: DiffEntry,
+    ): boolean {
+        const isExcludedOn = (
+            nameParts: string[] | undefined | null,
+            objectType: string | undefined | null,
+            remembered: Map<string, DiffEntry> | undefined,
+            fromFile: mssql.SchemaCompareObjectId[] | undefined,
+        ): boolean => {
+            if (!nameParts?.length) {
+                return false;
+            }
+            return (
+                remembered?.has(this.getExclusionKey(nameParts, objectType)) === true ||
+                fromFile?.some((excluded) => this.isSameObject(excluded, nameParts, objectType)) ===
+                    true
+            );
+        };
+
+        return (
+            isExcludedOn(
+                difference.sourceValue,
+                difference.sourceObjectType,
+                state.originalSourceExcludes,
+                state.scmpSourceExcludes,
+            ) ||
+            isExcludedOn(
+                difference.targetValue,
+                difference.targetObjectType,
+                state.originalTargetExcludes,
+                state.scmpTargetExcludes,
+            )
+        );
+    }
+
+    /**
+     * Records that the user included or excluded a difference, so that saving writes it to the
+     * .scmp file and the next comparison keeps the choice. An exclusion is kept on the source
+     * side when the source has the object, and on the target side otherwise, like SSDT does.
+     */
+    private rememberInclusion(
+        state: SchemaCompareWebViewState,
+        difference: DiffEntry,
+        included: boolean,
+    ): void {
+        state.originalSourceExcludes ??= new Map<string, DiffEntry>();
+        state.originalTargetExcludes ??= new Map<string, DiffEntry>();
+        const sides: {
+            nameParts: string[] | undefined | null;
+            objectType: string | undefined | null;
+            remembered: Map<string, DiffEntry>;
+            fromFile: "scmpSourceExcludes" | "scmpTargetExcludes";
+        }[] = [
+            {
+                nameParts: difference.sourceValue,
+                objectType: difference.sourceObjectType,
+                remembered: state.originalSourceExcludes,
+                fromFile: "scmpSourceExcludes",
+            },
+            {
+                nameParts: difference.targetValue,
+                objectType: difference.targetObjectType,
+                remembered: state.originalTargetExcludes,
+                fromFile: "scmpTargetExcludes",
+            },
+        ];
+
+        for (const side of sides) {
+            if (!side.nameParts?.length) {
+                continue;
+            }
+            side.remembered.delete(this.getExclusionKey(side.nameParts, side.objectType));
+            // The user's choice replaces the file's entry for this object.
+            state[side.fromFile] = (state[side.fromFile] ?? []).filter(
+                (excluded) => !this.isSameObject(excluded, side.nameParts, side.objectType),
+            );
+        }
+
+        const excludedSide = sides.find((side) => side.nameParts?.length);
+        if (!included && excludedSide?.nameParts) {
+            excludedSide.remembered.set(
+                this.getExclusionKey(excludedSide.nameParts, excludedSide.objectType),
+                difference,
+            );
+        }
+    }
+
+    /**
+     * Returns the exclusions to write to an .scmp file: the ones the user made, plus the ones read
+     * from the opened file that no difference has matched, so that resaving the file keeps them.
+     */
+    private getExcludesToSave(
+        remembered: Map<string, DiffEntry> | undefined,
+        fromFile: mssql.SchemaCompareObjectId[] | undefined,
+        side: "source" | "target",
     ): mssql.SchemaCompareObjectId[] {
-        let result = [];
-        excludedDiffEntries.forEach((value: mssql.DiffEntry) => {
+        const result: mssql.SchemaCompareObjectId[] = [];
+        remembered?.forEach((difference) => {
+            const nameParts = side === "source" ? difference.sourceValue : difference.targetValue;
+            const objectType =
+                side === "source" ? difference.sourceObjectType : difference.targetObjectType;
             result.push({
-                nameParts: value.sourceValue ? value.sourceValue : value.targetValue,
-                sqlObjectType: `Microsoft.Data.Tools.Schema.Sql.SchemaModel.${value.name}`,
+                nameParts,
+                // The service needs the model type (e.g. "...SchemaModel.SqlTable"); the
+                // difference's name is only its display type (e.g. "Table").
+                sqlObjectType:
+                    objectType || `Microsoft.Data.Tools.Schema.Sql.SchemaModel.${difference.name}`,
             });
         });
 
+        fromFile?.forEach((excluded) => {
+            if (
+                !result.some((saved) =>
+                    this.isSameObject(excluded, saved.nameParts, saved.sqlObjectType),
+                )
+            ) {
+                result.push(excluded);
+            }
+        });
+
         return result;
+    }
+
+    /**
+     * Turns remembered exclusions around for switched endpoints, so that each entry's source
+     * side describes the new source.
+     */
+    private swapExclusionSides(
+        remembered: Map<string, DiffEntry> | undefined,
+    ): Map<string, DiffEntry> {
+        const swapped = new Map<string, DiffEntry>();
+        remembered?.forEach((difference, key) => {
+            swapped.set(key, {
+                ...difference,
+                sourceValue: difference.targetValue,
+                targetValue: difference.sourceValue,
+                sourceObjectType: difference.targetObjectType,
+                targetObjectType: difference.sourceObjectType,
+                sourceScript: difference.targetScript,
+                targetScript: difference.sourceScript,
+            });
+        });
+        return swapped;
+    }
+
+    private getExclusionKey(nameParts: string[], objectType: string | undefined | null): string {
+        return `${this.getModelTypeName(objectType)}|${nameParts.join(".")}`;
+    }
+
+    /**
+     * Whether an exclusion from an .scmp file names the given object. SSDT writes the type with
+     * its assembly (e.g. "...SqlTable, Microsoft.Data.Tools.Schema.Sql, Version=..."), so only
+     * the type name is compared, and only when both sides have one.
+     */
+    private isSameObject(
+        excluded: mssql.SchemaCompareObjectId,
+        nameParts: string[] | undefined | null,
+        objectType: string | undefined | null,
+    ): boolean {
+        if (!this.areNamePartsEqual(excluded.nameParts, nameParts)) {
+            return false;
+        }
+        const excludedType = this.getModelTypeName(excluded.sqlObjectType);
+        const type = this.getModelTypeName(objectType);
+        return !excludedType || !type || excludedType === type;
+    }
+
+    private getModelTypeName(objectType: string | undefined | null): string {
+        return (objectType ?? "").split(",")[0].trim();
+    }
+
+    private getDifferenceDisplayName(difference: DiffEntry): string {
+        return (
+            this.formatEntryName(
+                difference.sourceValue?.length ? difference.sourceValue : difference.targetValue,
+            ) || difference.name
+        );
     }
 
     /**
