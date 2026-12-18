@@ -22,6 +22,7 @@ import { QueryResultWebviewController } from "./queryResultWebViewController";
 import store, { QueryResultSingletonStore } from "./singletonStore";
 import * as LocalizedConstants from "../constants/locConstants";
 import { formatXml } from "../utils/utils";
+import { prettyPrintCellText } from "../queryStudio/cellDocument";
 import { getLogger } from "../models/logger";
 
 export const MAX_VIEW_COLUMN = 9;
@@ -406,13 +407,7 @@ export function registerCommonRequestHandlers(
         } else if (payload.type === Constants.xml) {
             formattedText = formatXml(payload.content);
         } else if (payload.type === Constants.json) {
-            try {
-                // Parse and format the JSON string directly
-                const parsed = JSON.parse(formattedText);
-                formattedText = JSON.stringify(parsed, undefined, 2);
-            } catch {
-                // If parsing fails, use the original text
-            }
+            formattedText = formatJsonLinkContent(payload.content);
         }
         // Generate a unique but meaningful name
         let docName = `query-${Date.now()}`;
@@ -474,6 +469,16 @@ export function registerCommonRequestHandlers(
             LocalizedConstants.inMemoryDataProcessingThresholdExceeded,
         );
     });
+}
+
+/**
+ * Pretty-prints JSON cell content for the document opened from a results grid link.
+ * Keeps each number exactly as the server sent it: re-serializing a parsed value would turn
+ * a decimal such as 9.00 into 9 and round bigint values past JavaScript number precision.
+ * Malformed JSON is returned unchanged.
+ */
+export function formatJsonLinkContent(content: string): string {
+    return prettyPrintCellText(content, Constants.json);
 }
 
 export function recordLength(record: any): number {

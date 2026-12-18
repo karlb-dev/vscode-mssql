@@ -190,4 +190,23 @@ suite("QueryResult Utils Tests", () => {
             );
         });
     });
+
+    suite("formatJsonLinkContent", () => {
+        test("keeps decimal scale and trailing zeros", () => {
+            expect(queryResultUtils.formatJsonLinkContent('{"MyDecimal":9.00}')).to.equal(
+                '{\n  "MyDecimal": 9.00\n}',
+            );
+        });
+
+        test("keeps bigint values beyond JavaScript number precision", () => {
+            const content = '[{"Id":9223372036854775807,"Amount":0.10}]';
+            expect(queryResultUtils.formatJsonLinkContent(content)).to.equal(
+                '[\n  {\n    "Id": 9223372036854775807,\n    "Amount": 0.10\n  }\n]',
+            );
+        });
+
+        test("returns malformed JSON unchanged", () => {
+            expect(queryResultUtils.formatJsonLinkContent('{"a":9.00')).to.equal('{"a":9.00');
+        });
+    });
 });
