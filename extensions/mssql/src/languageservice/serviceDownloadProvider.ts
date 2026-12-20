@@ -6,7 +6,7 @@
 import * as path from "path";
 import * as tmp from "tmp";
 import { randomUUID } from "crypto";
-import { Runtime, getRuntimeDisplayName } from "../models/platform";
+import { Runtime, getRuntimeInstallFolderName } from "../models/platform";
 import {
     IConfigUtils,
     IStatusView,
@@ -73,7 +73,7 @@ export default class ServiceDownloadProvider {
         let basePath = this.getInstallDirectoryRootPath();
         let versionFromConfig: string = this._config.getSqlToolsPackageVersion();
         basePath = basePath.replace("{#version#}", versionFromConfig);
-        basePath = basePath.replace("{#platform#}", getRuntimeDisplayName(runtime));
+        basePath = basePath.replace("{#platform#}", getRuntimeInstallFolderName(runtime));
         return basePath;
     }
 

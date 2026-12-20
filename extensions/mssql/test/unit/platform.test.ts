@@ -4,7 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { expect } from "chai";
-import { Runtime, PlatformInformation, LinuxDistribution } from "../../src/models/platform";
+import {
+    Runtime,
+    PlatformInformation,
+    LinuxDistribution,
+    getRuntimeInstallFolderName,
+} from "../../src/models/platform";
 
 function getPlatform(): Promise<Runtime> {
     return PlatformInformation.getCurrent().then((platformInfo) => {
@@ -18,6 +23,16 @@ suite("Platform Tests", () => {
             expect(platform).to.not.equal(Runtime.Unknown);
             done();
         });
+    });
+
+    test("getRuntimeInstallFolderName keeps x64 folder names and separates ARM64", () => {
+        expect(getRuntimeInstallFolderName(Runtime.Windows_64)).to.equal("Windows");
+        expect(getRuntimeInstallFolderName(Runtime.OSX)).to.equal("OSX");
+        expect(getRuntimeInstallFolderName(Runtime.Linux)).to.equal("Linux");
+        expect(getRuntimeInstallFolderName(Runtime.Portable)).to.equal("Portable");
+        expect(getRuntimeInstallFolderName(Runtime.Windows_ARM64)).to.equal("Windows_ARM64");
+        expect(getRuntimeInstallFolderName(Runtime.OSX_ARM64)).to.equal("OSX_ARM64");
+        expect(getRuntimeInstallFolderName(Runtime.Linux_ARM64)).to.equal("Linux_ARM64");
     });
 
     test("Retrieve correct information for Ubuntu 14.04 with quotes", () => {

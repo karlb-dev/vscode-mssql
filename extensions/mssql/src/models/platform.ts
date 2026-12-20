@@ -45,6 +45,23 @@ export function getRuntimeDisplayName(runtime: Runtime | undefined): string {
 }
 
 /**
+ * Returns the folder name used for a runtime's SQL Tools Service install. ARM64 builds get
+ * their own folder so they never share one with the x64 build for the same OS (for example
+ * when VS Code runs under x64 emulation on an ARM64 machine and later runs natively). The
+ * x64 and portable folder names are unchanged so existing installs keep working.
+ */
+export function getRuntimeInstallFolderName(runtime: Runtime | undefined): string {
+    switch (runtime) {
+        case Runtime.Windows_ARM64:
+        case Runtime.OSX_ARM64:
+        case Runtime.Linux_ARM64:
+            return `${getRuntimeDisplayName(runtime)}_ARM64`;
+        default:
+            return getRuntimeDisplayName(runtime);
+    }
+}
+
+/**
  * There is no standard way on Linux to find the distribution name and version.
  * Recently, systemd has pushed to standardize the os-release file. This has
  * seen adoption in "recent" versions of all major distributions.

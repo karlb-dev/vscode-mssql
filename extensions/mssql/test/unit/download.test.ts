@@ -307,6 +307,55 @@ suite("ServiceDownloadProvider Tests", () => {
         }
     });
 
+    for (const [x64Runtime, arm64Runtime, osFolder] of [
+        [Runtime.Windows_64, Runtime.Windows_ARM64, "Windows"],
+        [Runtime.OSX, Runtime.OSX_ARM64, "OSX"],
+        [Runtime.Linux, Runtime.Linux_ARM64, "Linux"],
+    ] as const) {
+        test(`tryGetInstallDirectory does not reuse the ${osFolder} x64 install for ${arm64Runtime}`, async () => {
+            const installRoot = path.join(__dirname, `testServiceArm64Separate${osFolder}`);
+            const x64InstallDirectory = path.join(installRoot, "1.0.0", osFolder);
+            const arm64InstallDirectory = path.join(installRoot, "1.0.0", `${osFolder}_ARM64`);
+
+            await fs.rm(installRoot, { recursive: true, force: true });
+            try {
+                await fs.mkdir(x64InstallDirectory, { recursive: true });
+                await writeRequiredServiceFiles(x64InstallDirectory, x64Runtime);
+
+                config.getSqlToolsInstallDirectory.returns(
+                    path.join(installRoot, "{#version#}", "{#platform#}"),
+                );
+                config.getSqlToolsPackageVersion.returns("1.0.0");
+
+                const downloadProvider = new ServiceDownloadProvider(
+                    config,
+                    testLogger,
+                    statusView,
+                    testDownloadHelper,
+                    testDecompressProvider,
+                );
+
+                expect(await downloadProvider.tryGetInstallDirectory(x64Runtime)).to.equal(
+                    x64InstallDirectory,
+                );
+                expect(await downloadProvider.tryGetInstallDirectory(arm64Runtime)).to.be.undefined;
+                expect(await downloadProvider.getOrCreateInstallDirectory(arm64Runtime)).to.equal(
+                    arm64InstallDirectory,
+                );
+
+                await writeRequiredServiceFiles(arm64InstallDirectory, arm64Runtime);
+                expect(await downloadProvider.tryGetInstallDirectory(arm64Runtime)).to.equal(
+                    arm64InstallDirectory,
+                );
+                expect(await downloadProvider.tryGetInstallDirectory(x64Runtime)).to.equal(
+                    x64InstallDirectory,
+                );
+            } finally {
+                await fs.rm(installRoot, { recursive: true, force: true });
+            }
+        });
+    }
+
     async function createDownloadProvider(fixture: IFixture): Promise<IFixture> {
         const fileName = "fileName";
         const baseDownloadUrl = "baseDownloadUrl/{#version#}/{#fileName#}";
