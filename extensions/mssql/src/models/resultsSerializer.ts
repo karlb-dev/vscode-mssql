@@ -8,6 +8,9 @@ import * as Constants from "../constants/constants";
 import * as LocalizedConstants from "../constants/locConstants";
 import * as Interfaces from "./interfaces";
 import * as path from "path";
+import * as os from "os";
+import { promises as fs } from "fs";
+import { randomUUID } from "crypto";
 import { RequestType } from "vscode-languageclient";
 import SqlToolsServerClient from "../languageservice/serviceclient";
 import * as Contracts from "./contracts";
@@ -40,7 +43,7 @@ export default class ResultsSerializer {
         }
     }
 
-    private promptForFilepath(format: string): Thenable<string> {
+    private promptForSaveTarget(format: string): Thenable<vscode.Uri | undefined> {
         let defaultUri: vscode.Uri;
         if (vscode.Uri.parse(this._uri).scheme === "untitled") {
             defaultUri = undefined;
@@ -61,12 +64,20 @@ export default class ResultsSerializer {
             defaultUri: defaultUri,
             filters: fileTypeFilter,
         };
-        return vscode.window.showSaveDialog(options).then((uri) => {
-            if (!uri) {
-                return undefined;
-            }
-            return uri.scheme === "file" ? uri.fsPath : uri.path;
-        });
+        return vscode.window.showSaveDialog(options);
+    }
+
+    /**
+     * SQL Tools Service writes the file on the machine where the extension runs. A target in
+     * another file system (for example a Dev Container or WSL folder opened from the host) is
+     * not reachable by its path there, so the service writes to a local temporary file that is
+     * then copied to the target through VS Code's file system API.
+     */
+    private getTemporaryServiceFilePath(target: vscode.Uri): string {
+        return path.join(
+            os.tmpdir(),
+            `vscode-mssql-results-${randomUUID()}${path.posix.extname(target.path)}`,
+        );
     }
 
     private getConfigForCsv(): Contracts.SaveResultsAsCsvRequestParams {
@@ -245,18 +256,25 @@ export default class ResultsSerializer {
         return LocalizedConstants.Common.openContainingFolder;
     }
 
-    private showSaveSucceededNotification(filePath: string, format: string): void {
+    private showSaveSucceededNotification(
+        filePath: string,
+        format: string,
+        target?: vscode.Uri,
+    ): void {
         const openFileAction = LocalizedConstants.Common.openFile;
         const revealFileAction = this.getRevealFileActionLabel();
+        // A target outside the local file system can be opened in the editor, but not revealed
+        // in the OS file manager or opened with a native app.
+        const actions = target
+            ? format === "excel"
+                ? []
+                : [openFileAction]
+            : [openFileAction, revealFileAction];
         void vscode.window
-            .showInformationMessage(
-                LocalizedConstants.msgSaveSucceeded(filePath),
-                openFileAction,
-                revealFileAction,
-            )
+            .showInformationMessage(LocalizedConstants.msgSaveSucceeded(filePath), ...actions)
             .then((action) => {
                 if (action === openFileAction) {
-                    this.openSavedFile(filePath, format);
+                    this.openSavedFile(filePath, format, target);
                 } else if (action === revealFileAction) {
                     void vscode.commands.executeCommand(
                         "revealFileInOS",
@@ -275,10 +293,15 @@ export default class ResultsSerializer {
         resultSetNo: number,
         format: string,
         selection: Interfaces.ISlickRange,
+        target?: vscode.Uri,
     ): Thenable<void> {
         const self = this;
+        const nonFileTarget = target && target.scheme !== "file" ? target : undefined;
+        const serviceFilePath = nonFileTarget
+            ? this.getTemporaryServiceFilePath(nonFileTarget)
+            : filePath;
         let saveResultsParams = self.getParameters(
-            filePath,
+            serviceFilePath,
             batchIndex,
             resultSetNo,
             format,
@@ -299,25 +322,44 @@ export default class ResultsSerializer {
             type = Contracts.SaveResultsAsInsertRequest.type;
         }
 
-        self._logger.info(LocalizedConstants.msgSaveStarted(this._filePath));
+        self._logger.info(LocalizedConstants.msgSaveStarted(filePath));
+
+        const removeTemporaryFile = async () => {
+            if (nonFileTarget) {
+                await fs.rm(serviceFilePath, { force: true }).catch(() => undefined);
+            }
+        };
 
         // send message to the sqlserverclient for converting results to the requested format and saving to filepath
         return self._client.sendRequest(type, saveResultsParams).then(
-            (result) => {
-                if (result.messages) {
-                    vscode.window.showErrorMessage(
-                        LocalizedConstants.msgSaveFailed(result.messages),
-                    );
-                    self._logger.error(LocalizedConstants.msgSaveFailed(result.messages));
-                } else {
-                    self.showSaveSucceededNotification(this._filePath, format);
+            async (result) => {
+                try {
+                    if (result.messages) {
+                        vscode.window.showErrorMessage(
+                            LocalizedConstants.msgSaveFailed(result.messages),
+                        );
+                        self._logger.error(LocalizedConstants.msgSaveFailed(result.messages));
+                        return;
+                    }
+                    if (nonFileTarget) {
+                        const contents = await fs.readFile(serviceFilePath);
+                        await vscode.workspace.fs.writeFile(nonFileTarget, contents);
+                    }
+                    self.showSaveSucceededNotification(filePath, format, nonFileTarget);
                     self._logger.info(LocalizedConstants.msgSaveSucceeded(filePath));
                     if (self.shouldOpenSavedFile()) {
-                        self.openSavedFile(self._filePath, format);
+                        self.openSavedFile(filePath, format, nonFileTarget);
                     }
+                } catch (error) {
+                    const message = getErrorMessage(error);
+                    vscode.window.showErrorMessage(LocalizedConstants.msgSaveFailed(message));
+                    self._logger.error(LocalizedConstants.msgSaveFailed(message));
+                } finally {
+                    await removeTemporaryFile();
                 }
             },
-            (error) => {
+            async (error) => {
+                await removeTemporaryFile();
                 vscode.window.showErrorMessage(LocalizedConstants.msgSaveFailed(error.message));
                 self._logger.error(LocalizedConstants.msgSaveFailed(error.message));
             },
@@ -337,9 +379,14 @@ export default class ResultsSerializer {
         const self = this;
         this._uri = uri;
 
-        // prompt for filepath
-        return self.promptForFilepath(format).then(
-            function (filePath): void {
+        // prompt for the file to save to
+        return self.promptForSaveTarget(format).then(
+            function (target): void {
+                if (!target) {
+                    return;
+                }
+                const isLocalFile = target.scheme === "file";
+                const filePath = isLocalFile ? target.fsPath : target.path;
                 if (!Utils.isEmpty(filePath)) {
                     self.sendRequestToService(
                         filePath,
@@ -347,6 +394,7 @@ export default class ResultsSerializer {
                         resultSetNo,
                         format,
                         selection ? selection[0] : undefined,
+                        isLocalFile ? undefined : target,
                     );
                 }
             },
@@ -360,8 +408,14 @@ export default class ResultsSerializer {
     /**
      * Open the saved file in a new vscode editor pane
      */
-    public openSavedFile(filePath: string, format: string): void {
-        if (format === "excel") {
+    public openSavedFile(filePath: string, format: string, target?: vscode.Uri): void {
+        if (target) {
+            if (format === "excel") {
+                // A workbook outside the local file system can't be handed to the native opener.
+                return;
+            }
+            this.showSavedDocument(target);
+        } else if (format === "excel") {
             // This will not open in VSCode as it's treated as binary. Use the native file opener instead
             // Note: must use filePath here, URI does not open correctly
             opener(filePath, undefined, (error) => {
@@ -370,24 +424,27 @@ export default class ResultsSerializer {
                 }
             });
         } else {
-            let uri = vscode.Uri.file(filePath);
-            vscode.workspace.openTextDocument(uri).then(
-                (doc: vscode.TextDocument) => {
-                    // Show open document and set focus
-                    vscode.window
-                        .showTextDocument(doc, {
-                            viewColumn: vscode.ViewColumn.One,
-                            preserveFocus: false,
-                            preview: false,
-                        })
-                        .then(undefined, (error) => {
-                            vscode.window.showErrorMessage(getErrorMessage(error));
-                        });
-                },
-                (error) => {
-                    vscode.window.showErrorMessage(getErrorMessage(error));
-                },
-            );
+            this.showSavedDocument(vscode.Uri.file(filePath));
         }
+    }
+
+    private showSavedDocument(uri: vscode.Uri): void {
+        vscode.workspace.openTextDocument(uri).then(
+            (doc: vscode.TextDocument) => {
+                // Show open document and set focus
+                vscode.window
+                    .showTextDocument(doc, {
+                        viewColumn: vscode.ViewColumn.One,
+                        preserveFocus: false,
+                        preview: false,
+                    })
+                    .then(undefined, (error) => {
+                        vscode.window.showErrorMessage(getErrorMessage(error));
+                    });
+            },
+            (error) => {
+                vscode.window.showErrorMessage(getErrorMessage(error));
+            },
+        );
     }
 }
