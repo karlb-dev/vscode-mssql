@@ -33,7 +33,8 @@ export const MODIFY_TABLE_MENU_ITEM = "Modify Table Structure...";
 const APPLY_CHANGES = "Apply Changes";
 
 /** Label of the publish dialog's risk acknowledgement checkbox. */
-const PUBLISH_CONFIRMATION = "I have read the summary and understand the potential risks.";
+const PUBLISH_CONFIRMATION =
+    "I understand that applying schema changes can cause data loss or other irreversible changes. Continue only if you have reviewed the impact.";
 
 /** A column row in the Columns grid, found by the value of its Name text box. */
 export function getColumnRow(frame: FrameLocator, columnName: string): Locator {

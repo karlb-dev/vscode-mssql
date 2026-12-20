@@ -984,7 +984,9 @@ export class LocConstants {
             schema: l10n.t("Schema"),
             backToPreview: l10n.t("Back to preview"),
             copy: l10n.t("Copy"),
-            youMustReviewAndAccept: l10n.t("You must review and accept the terms to proceed"),
+            youMustReviewAndAccept: l10n.t(
+                "Review the summary and select the checkbox to continue.",
+            ),
             issue: (issueCount: number) =>
                 l10n.t({
                     message: "{0} issue",
@@ -1017,7 +1019,9 @@ export class LocConstants {
             publishChanges: l10n.t("Apply Changes"),
             publish: l10n.t("Publish"),
             openPublishScript: l10n.t("Open Publish Script"),
-            confirmationText: l10n.t("I have read the summary and understand the potential risks."),
+            confirmationText: l10n.t(
+                "I understand that applying schema changes can cause data loss or other irreversible changes. Continue only if you have reviewed the impact.",
+            ),
         };
     }
 

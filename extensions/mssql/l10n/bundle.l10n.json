@@ -3966,7 +3966,7 @@
         "comment": ["{0} is the object type"]
     },
     "Back to preview": "Back to preview",
-    "You must review and accept the terms to proceed": "You must review and accept the terms to proceed",
+    "Review the summary and select the checkbox to continue.": "Review the summary and select the checkbox to continue.",
     "{0} issue/{0} is the number of issues": {
         "message": "{0} issue",
         "comment": ["{0} is the number of issues"]
@@ -3985,6 +3985,7 @@
     },
     "Apply Changes": "Apply Changes",
     "Open Publish Script": "Open Publish Script",
+    "I understand that applying schema changes can cause data loss or other irreversible changes. Continue only if you have reviewed the impact.": "I understand that applying schema changes can cause data loss or other irreversible changes. Continue only if you have reviewed the impact.",
     "Code Analysis - {0}/{0} is the name of the database project": {
         "message": "Code Analysis - {0}",
         "comment": ["{0} is the name of the database project"]

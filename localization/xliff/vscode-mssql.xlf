@@ -6607,6 +6607,9 @@
     <trans-unit id="++CODE++9638b09db2ce74e3d600f9a512a6116df9ba9b3a147569930a5d5b4682ac5a20">
       <source xml:lang="en">I have read the summary and understand the potential risks.</source>
     </trans-unit>
+    <trans-unit id="++CODE++c905f1eb462d25ffae72022803407fde5def564331f890aaf4933a008a14fa95">
+      <source xml:lang="en">I understand that applying schema changes can cause data loss or other irreversible changes. Continue only if you have reviewed the impact.</source>
+    </trans-unit>
     <trans-unit id="++CODE++cec4c1fded759957b61fa5bace2234953f9645b8a10f1ac56cdd67e89cb7c118">
       <source xml:lang="en">I understand this action is permanent and irreversible</source>
     </trans-unit>
@@ -10774,6 +10777,9 @@
     <trans-unit id="++CODE++982f3495fde2658d90d9d60868303778d57b60490da31febf5c02ac6476e47ea">
       <source xml:lang="en">Review the Azure settings, credentials, and tags before deploying. A sample database cannot be used as a migration target.</source>
     </trans-unit>
+    <trans-unit id="++CODE++c88d62595546ef8c040790bdf149e73886f833cb6d70aeb1047e72c353957d3f">
+      <source xml:lang="en">Review the summary and select the checkbox to continue.</source>
+    </trans-unit>
     <trans-unit id="++CODE++7105362e264c29ff6d1a4a3715d0ebd2dd7828a22542315704297ea698d4d9e5">
       <source xml:lang="en">Review the validation details and retry the compatibility check.</source>
     </trans-unit>
@@ -14751,9 +14757,6 @@
     </trans-unit>
     <trans-unit id="++CODE++bb5b6644dc612a69a27fc4eb9b11f3e54901055b75fe7fb9bb754f28693a574f">
       <source xml:lang="en">You must be signed into Fabric in order to browse SQL databases.</source>
-    </trans-unit>
-    <trans-unit id="++CODE++72f5c8fcf386f50a0af8057b25cbd6d2cbfe99d41c859934b12e7592b60b2690">
-      <source xml:lang="en">You must review and accept the terms to proceed</source>
     </trans-unit>
     <trans-unit id="++CODE++ab8777152cf969abbc877d75cce394eec2e194315322ff5ec2b2ce227c886957">
       <source xml:lang="en">You need ALTER permission on the database to change the Query Store settings.</source>
