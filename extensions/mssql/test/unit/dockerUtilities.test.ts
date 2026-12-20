@@ -1079,7 +1079,7 @@ suite("Docker Utilities", () => {
         expect(showInformationMessageStub, "Should show info message if container does not exist")
             .to.have.been.calledOnce;
 
-        // finding container returns an error
+        // finding container returns an error: report it, but never offer to remove the connection
         listContainersStub.onThirdCall().rejects(new Error("Something went wrong"));
 
         result = await dockerUtils.prepareForDockerContainerCommand(
@@ -1087,8 +1087,62 @@ suite("Docker Utilities", () => {
             node,
             mockObjectExplorerService,
         );
-        expect(!result.success, "Should return false if container does not exist").to.be.true;
-        expect(result.error).to.equal(LocalContainers.containerDoesNotExistError);
+        expect(!result.success, "Should return false if the lookup fails").to.be.true;
+        expect(result.error).to.equal(LocalContainers.containerLookupFailedError(containerName));
+        expect(
+            showInformationMessageStub,
+            "Should not offer to remove the connection when the lookup fails",
+        ).to.have.been.calledOnce;
+        expect(vscode.window.showErrorMessage).to.have.been.calledWith(
+            LocalContainers.containerLookupFailedError(containerName),
+        );
+    });
+
+    test("checkContainerExists: reports an unknown result when the lookup fails", async () => {
+        const listContainersStub = sandbox.stub();
+        sandbox.stub(dockerodeClient, "getDockerodeClient").returns(
+            createDockerClientMock({
+                listContainers: listContainersStub,
+                getContainer: sandbox.stub().returns({}),
+            }) as any,
+        );
+
+        listContainersStub.onFirstCall().resolves([{ Id: "container-id" }]);
+        expect(await dockerUtils.checkContainerExists("testContainer")).to.equal(true);
+        listContainersStub.onSecondCall().resolves([]);
+        expect(await dockerUtils.checkContainerExists("testContainer")).to.equal(false);
+        listContainersStub.onThirdCall().rejects(new Error("connect ENOENT /var/run/docker.sock"));
+        expect(await dockerUtils.checkContainerExists("testContainer")).to.be.undefined;
+    });
+
+    test("prepareForDockerContainerCommand: a failed lookup doesn't ask the host to handle a missing container", async () => {
+        sandbox.stub(os, "platform").returns(Platform.Linux);
+        sandbox
+            .stub(childProcess, "spawn")
+            .callsFake(((command: string, args?: string[]) =>
+                command === "docker" && args?.[0] === "info"
+                    ? createSpawnSuccessProcess("Docker is running")
+                    : createSpawnSuccessProcess("")) as any);
+        sandbox.stub(dockerodeClient, "getDockerodeClient").returns(
+            createDockerClientMock({
+                listContainers: sandbox
+                    .stub()
+                    .rejects(new Error("connect ENOENT /var/run/docker.sock")),
+            }) as any,
+        );
+        const host: ContainerHostAdapter = {
+            setStatus: sandbox.stub(),
+            showError: sandbox.stub(),
+            onContainerMissing: sandbox.stub().resolves(),
+        };
+
+        const result = await dockerUtils.prepareForDockerContainerCommand("testContainer", host);
+
+        expect(result.success).to.be.false;
+        expect(host.onContainerMissing).to.not.have.been.called;
+        expect(host.showError).to.have.been.calledWith(
+            LocalContainers.containerLookupFailedError("testContainer"),
+        );
     });
 
     test("sanitizeContainerInput: should properly sanitize container input", () => {

@@ -1089,6 +1089,22 @@ export async function prepareForDockerContainerCommand(
 
     const containerExists = await checkContainerExists(containerName);
 
+    if (containerExists === undefined) {
+        // The lookup itself failed (for example the Docker API isn't reachable at its default
+        // address). That says nothing about whether the container exists, so report the error and
+        // never offer to remove a connection that may be working.
+        const lookupFailedMessage = LocalContainers.containerLookupFailedError(containerName);
+        if (host !== undefined) {
+            host.showError(lookupFailedMessage);
+        } else {
+            void vscode.window.showErrorMessage(lookupFailedMessage);
+        }
+        return {
+            success: false,
+            error: lookupFailedMessage,
+        };
+    }
+
     if (!containerExists) {
         if (host !== undefined) {
             await host.onContainerMissing();
@@ -1116,14 +1132,15 @@ export async function prepareForDockerContainerCommand(
 
 /**
  * Checks if a Docker container with the specified name exists.
+ * @returns true or false when Docker answered, or undefined when the lookup itself failed.
  */
-export async function checkContainerExists(name: string): Promise<boolean> {
+export async function checkContainerExists(name: string): Promise<boolean | undefined> {
     try {
         const container = await getContainerByName(name);
         return container !== undefined;
     } catch (e) {
         dockerLogger.error(`Error checking if container exists: ${getErrorMessage(e)}`);
-        return false;
+        return undefined;
     }
 }
 

@@ -2470,6 +2470,13 @@ export class LocalContainers {
     public static containerDoesNotExistError = l10n.t(
         "Container does not exist. Would you like to remove the connection?",
     );
+    public static containerLookupFailedError = (containerName: string) =>
+        l10n.t({
+            message:
+                "Could not check whether container {0} exists. The connection was kept. Check that Docker is running and reachable, then try again.",
+            args: [containerName],
+            comment: ["{0} is the container name"],
+        });
     public static passwordPlaceholder = l10n.t("Enter password");
     public static containerNamePlaceholder = l10n.t("Enter container name");
     public static portPlaceholder = l10n.t("Enter port");

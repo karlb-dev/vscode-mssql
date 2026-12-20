@@ -3143,6 +3143,10 @@
     <trans-unit id="++CODE++ca12a489ee27330e29481a6063c5aca387cf6eca3843f7731f588826b61b0d85">
       <source xml:lang="en">Could not build project. Error retrieving files needed to build.</source>
     </trans-unit>
+    <trans-unit id="++CODE++76c50e07001a982c9d0df71c30f99fd1faf115aeaf1c3f2eb9b8b97ec9077752">
+      <source xml:lang="en">Could not check whether container {0} exists. The connection was kept. Check that Docker is running and reachable, then try again.</source>
+      <note>{0} is the container name</note>
+    </trans-unit>
     <trans-unit id="++CODE++8e37fe747290a9e6bd0f4c835aa52f83374d72f86dcb2401289668294314aab6">
       <source xml:lang="en">Could not connect to database: {0}</source>
       <note>{0} is the database name</note>
