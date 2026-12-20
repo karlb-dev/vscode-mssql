@@ -8069,6 +8069,10 @@
     <trans-unit id="++CODE++9acd598e4a9cf44ed31faf5037f1a93640240d34d2d71281d143ab7b352d7ca4">
       <source xml:lang="en">More objects, columns, routines, and two-hop FK expansion.</source>
     </trans-unit>
+    <trans-unit id="++CODE++94a4c3d88794fe521b277112d68674681a9e07439771d3ed963fa7f22b253d4a">
+      <source xml:lang="en">More than one saved connection profile for server {0} signs in with different credentials. Call the tool again with the profileId of the profile to use.</source>
+      <note>{0} is the server name</note>
+    </trans-unit>
     <trans-unit id="++CODE++aec644415fff6887fc7dedf9225800873fc837b77ee62cc381e598bcd959a1df">
       <source xml:lang="en">Most frequent</source>
     </trans-unit>

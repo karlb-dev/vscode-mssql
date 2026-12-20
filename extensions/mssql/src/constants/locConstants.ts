@@ -3263,6 +3263,14 @@ export class MssqlChatAgent {
             comment: ["{0} is the server name"],
         });
     };
+    public static connectToolAmbiguousServerError = (serverName: string) => {
+        return l10n.t({
+            message:
+                "More than one saved connection profile for server {0} signs in with different credentials. Call the tool again with the profileId of the profile to use.",
+            args: [serverName],
+            comment: ["{0} is the server name"],
+        });
+    };
     public static connectToolSuccessMessage = l10n.t("Successfully connected to server.");
     public static connectToolFailMessage = l10n.t("Failed to connect to server.");
     public static connectToolProfileNotFoundError = (profileId: string) => {

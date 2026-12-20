@@ -1791,6 +1791,10 @@
         "message": "Server {0} not found.",
         "comment": ["{0} is the server name"]
     },
+    "More than one saved connection profile for server {0} signs in with different credentials. Call the tool again with the profileId of the profile to use./{0} is the server name": {
+        "message": "More than one saved connection profile for server {0} signs in with different credentials. Call the tool again with the profileId of the profile to use.",
+        "comment": ["{0} is the server name"]
+    },
     "Successfully connected to server.": "Successfully connected to server.",
     "Failed to connect to server.": "Failed to connect to server.",
     "Connection profile '{0}' not found./{0} is the profile ID": {
