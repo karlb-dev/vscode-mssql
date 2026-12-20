@@ -13,6 +13,16 @@ import { ITreeNodeInfo, ObjectMetadata } from "vscode-mssql";
 import { IConnectionProfile } from "../../models/interfaces";
 import { isLocalServer, removeUndefinedProperties, uuid } from "../../utils/utils";
 
+/** Icons for nodes that SQL Tools Service reports with the "Disabled" status. */
+const disabledNodeIcons: Record<string, string> = {
+    Trigger: "Trigger_Disabled",
+    DatabaseTrigger: "Trigger_Disabled",
+    ServerLevelServerTrigger: "ServerLevelServerTrigger_Disabled",
+    ServerLevelLogin: "ServerLevelLogin_Disabled",
+    ServerLevelLinkedServerLogin: "ServerLevelLinkedServerLogin_Disabled",
+    User: "User_Disabled",
+};
+
 export class TreeNodeInfo extends vscode.TreeItem implements ITreeNodeInfo {
     private _nodePath: string;
     private _nodeStatus: string;
@@ -63,11 +73,9 @@ export class TreeNodeInfo extends vscode.TreeItem implements ITreeNodeInfo {
         this._filters = filters;
         this._nodeSubType = nodeSubType;
         this.context = context;
-        if (this._nodeSubType) {
-            this.iconPath = ObjectExplorerUtils.iconPath(`${this._nodeType}_${this._nodeSubType}`);
-        } else {
-            this.iconPath = ObjectExplorerUtils.iconPath(this.nodeType);
-        }
+        this.iconPath = ObjectExplorerUtils.iconPath(
+            TreeNodeInfo.getIconName(this._nodeType, this._nodeSubType, this._nodeStatus),
+        );
         this.id = this.generateId();
 
         // Add command for table nodes to handle double-click
@@ -78,6 +86,20 @@ export class TreeNodeInfo extends vscode.TreeItem implements ITreeNodeInfo {
                 arguments: [this],
             };
         }
+    }
+
+    /**
+     * Gets the icon name for a node. Disabled triggers, logins and users use their disabled icon,
+     * matching SSMS. SQL Tools Service reports the disabled state as the node status.
+     */
+    public static getIconName(nodeType: string, nodeSubType?: string, nodeStatus?: string): string {
+        if (nodeStatus === Constants.disabledNodeStatus) {
+            const disabledIcon = disabledNodeIcons[nodeType];
+            if (disabledIcon) {
+                return disabledIcon;
+            }
+        }
+        return nodeSubType ? `${nodeType}_${nodeSubType}` : nodeType;
     }
 
     // Generating a unique ID for the node

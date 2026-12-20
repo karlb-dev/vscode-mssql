@@ -7,6 +7,8 @@ import * as vscode from "vscode";
 import * as sinon from "sinon";
 import sinonChai from "sinon-chai";
 import { expect } from "chai";
+import * as fs from "fs";
+import * as path from "path";
 import * as chai from "chai";
 
 import type { IConnectionInfo } from "vscode-mssql";
@@ -188,3 +190,80 @@ function createTreeNode(overrides: Partial<IConnectionInfo> = {}): TreeNodeInfo 
         undefined,
     );
 }
+
+suite("TreeNodeInfo icons for disabled objects", () => {
+    setup(() => {
+        initializeIconUtils();
+    });
+
+    function createNode(nodeType: string, nodeStatus?: string, nodeSubType?: string): TreeNodeInfo {
+        return new TreeNodeInfo(
+            "label",
+            { type: nodeType, filterable: false, hasFilters: false, subType: undefined },
+            vscode.TreeItemCollapsibleState.None,
+            "nodePath",
+            nodeStatus,
+            nodeType,
+            "session",
+            undefined,
+            undefined,
+            [],
+            nodeSubType,
+        );
+    }
+
+    function iconFile(node: TreeNodeInfo): string {
+        const iconPath = node.iconPath as vscode.Uri;
+        return path.basename(iconPath.fsPath);
+    }
+
+    test("uses the disabled icon for disabled triggers, logins and users", () => {
+        expect(iconFile(createNode("Trigger", "Disabled"))).to.equal("Trigger_Disabled.svg");
+        expect(iconFile(createNode("DatabaseTrigger", "Disabled"))).to.equal(
+            "Trigger_Disabled.svg",
+        );
+        expect(iconFile(createNode("ServerLevelServerTrigger", "Disabled"))).to.equal(
+            "ServerLevelServerTrigger_Disabled.svg",
+        );
+        expect(iconFile(createNode("ServerLevelLogin", "Disabled"))).to.equal(
+            "ServerLevelLogin_Disabled.svg",
+        );
+        expect(iconFile(createNode("ServerLevelLinkedServerLogin", "Disabled"))).to.equal(
+            "ServerLevelLinkedServerLogin_Disabled.svg",
+        );
+        expect(iconFile(createNode("User", "Disabled"))).to.equal("User_Disabled.svg");
+    });
+
+    test("keeps the normal icon for enabled objects and for statuses without an icon", () => {
+        expect(iconFile(createNode("Trigger"))).to.equal("Trigger.svg");
+        expect(iconFile(createNode("Trigger", ""))).to.equal("Trigger.svg");
+        expect(iconFile(createNode("Database", "Offline"))).to.equal("Database.svg");
+        expect(iconFile(createNode("Table", "Disabled"))).to.equal("Table.svg");
+        expect(iconFile(createNode("Table", undefined, "LedgerHistory"))).to.equal(
+            "Table_LedgerHistory.svg",
+        );
+    });
+
+    test("every disabled icon it uses ships with the extension", () => {
+        for (const nodeType of [
+            "Trigger",
+            "DatabaseTrigger",
+            "ServerLevelServerTrigger",
+            "ServerLevelLogin",
+            "ServerLevelLinkedServerLogin",
+            "User",
+        ]) {
+            const iconName = TreeNodeInfo.getIconName(nodeType, undefined, "Disabled");
+            const iconFilePath = path.join(
+                __dirname,
+                "..",
+                "..",
+                "..",
+                "media",
+                "objectTypes",
+                `${iconName}.svg`,
+            );
+            expect(fs.existsSync(iconFilePath), iconFilePath).to.equal(true);
+        }
+    });
+});

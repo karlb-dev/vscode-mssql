@@ -28,6 +28,8 @@ export const connectionGroupsArrayName = "connectionGroups";
 export const disconnectedServerNodeType = "disconnectedServer";
 export const disconnected = "disconnected";
 export const serverLabel = "Server";
+/** Node status SQL Tools Service reports for disabled triggers, logins and users. */
+export const disabledNodeStatus = "Disabled";
 export const disconnectedDockerContainer = "disconnectedDockerContainer";
 export const disconnectedDockerContainerDatabase = "disconnectedDockerContainerDatabase";
 export const dockerContainer = "DockerContainer";
