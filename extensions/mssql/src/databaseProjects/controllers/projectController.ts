@@ -48,6 +48,10 @@ import { SqlCmdVariableTreeItem } from "../models/tree/sqlcmdVariableTreeItem";
 import { DeploymentScenario, ExtractTarget, ProjectType, TaskExecutionMode } from "../common/enums";
 import { SqlProjects } from "../../constants/locConstants";
 import {
+    disconnectedServerNodeType,
+    serverLabel as serverNodeType,
+} from "../../constants/constants";
+import {
     recordSqlProjectWorkflowEvent,
     SqlProjectWorkflowEventName,
 } from "../common/projectWorkflowTelemetry";
@@ -1942,15 +1946,24 @@ export class ProjectsController {
     public async createProjectFromDatabase(
         context: mssqlVscode.ITreeNodeInfo | dataworkspace.WorkspaceTreeItem | undefined,
     ): Promise<void> {
-        const profile = this.getConnectionProfileFromContext(context);
+        let profile = this.getConnectionProfileFromContext(context);
+        let preselectedDatabase: string | undefined;
         if (profile) {
             // The profile we get from VS Code is for the overall server connection and isn't updated based
             // on the database node the command was launched from. Get the actual database name from the
-            // MSSQL extension and update the connection info here.
+            // MSSQL extension and use it on a copy, so the Object Explorer node's own profile isn't changed.
             const treeNodeContext = context as mssqlVscode.ITreeNodeInfo;
-            profile.database = (await utils.getVscodeMssqlApi()).getDatabaseNameFromTreeNode(
+            const database = (await utils.getVscodeMssqlApi()).getDatabaseNameFromTreeNode(
                 treeNodeContext,
             );
+            profile = { ...profile, database };
+            // Launched from a database node (or a node under one), the database is already chosen.
+            const launchedFromServerNode =
+                treeNodeContext.nodeType === serverNodeType ||
+                treeNodeContext.nodeType === disconnectedServerNodeType;
+            if (!launchedFromServerNode) {
+                preselectedDatabase = database;
+            }
         }
         await createNewProjectFromDatabaseWithQuickpick(
             profile,
@@ -1959,6 +1972,7 @@ export class ProjectsController {
                 connectionInfo?: string | mssqlVscode.IConnectionInfo,
                 serverName?: string,
             ) => this.createProjectFromDatabaseCallback(model, connectionInfo, serverName),
+            { preselectedDatabase },
         );
     }
 

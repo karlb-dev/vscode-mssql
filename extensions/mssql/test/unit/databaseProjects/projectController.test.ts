@@ -1838,6 +1838,41 @@ suite("ProjectsController", function (): void {
                 ).to.equal("NodeDatabase");
             });
 
+            test("Should skip the database picker and leave the node's profile unchanged when launched from a database node", async function (): Promise<void> {
+                const projController = new ProjectsController(testContext.outputChannel);
+                const nodeProfile = { ...mockConnectionInfo, database: "master" };
+                const databaseNode = {
+                    nodeType: "Database",
+                    connectionProfile: nodeProfile,
+                } as unknown as vscodeMssql.ITreeNodeInfo;
+
+                await projController.createProjectFromDatabase(databaseNode);
+
+                expect(quickpickStub.calledOnce, "quickpick should have been launched").to.be.true;
+                expect(quickpickStub.firstCall.args[0].database).to.equal("NodeDatabase");
+                expect(
+                    quickpickStub.firstCall.args[2]?.preselectedDatabase,
+                    "the database from the node should be preselected",
+                ).to.equal("NodeDatabase");
+                expect(
+                    nodeProfile.database,
+                    "the Object Explorer node's own profile should not be changed",
+                ).to.equal("master");
+            });
+
+            test("Should keep the database picker when launched from a server node", async function (): Promise<void> {
+                const projController = new ProjectsController(testContext.outputChannel);
+                const serverNode = {
+                    nodeType: "Server",
+                    connectionProfile: { ...mockConnectionInfo },
+                } as unknown as vscodeMssql.ITreeNodeInfo;
+
+                await projController.createProjectFromDatabase(serverNode);
+
+                expect(quickpickStub.calledOnce, "quickpick should have been launched").to.be.true;
+                expect(quickpickStub.firstCall.args[2]?.preselectedDatabase).to.be.undefined;
+            });
+
             test("Should prompt for a connection when launched from the projects view", async function (): Promise<void> {
                 const projController = new ProjectsController(testContext.outputChannel);
                 const projectsViewItem: dataworkspace.WorkspaceTreeItem = {

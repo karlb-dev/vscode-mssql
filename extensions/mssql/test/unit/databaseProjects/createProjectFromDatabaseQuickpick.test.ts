@@ -414,4 +414,62 @@ suite("Create Project From Database Quickpick", () => {
             "createProjectFromDatabaseCallback should have been called with the correct model",
         ).to.be.true;
     });
+
+    test("Should skip the database picker when launched for one of the server's databases", async function (): Promise<void> {
+        const createProjectFromDatabaseCallbackSpy = sandbox.stub().resolves();
+
+        sandbox.stub(testUtils.vscodeMssqlIExtension, "connect").resolves("testConnectionURI");
+        sandbox
+            .stub(testUtils.vscodeMssqlIExtension, "listDatabases")
+            .withArgs(sinon.match.any)
+            .resolves(dbList);
+        const quickPickStub = sandbox.stub(vscode.window, "showQuickPick");
+        // user chooses a folder, the folder structure, and no permissions
+        quickPickStub.onFirstCall().resolves(projectFilePath as any);
+        quickPickStub.onSecondCall().resolves(SqlProjects.objectType as any);
+        quickPickStub.onThirdCall().resolves(SqlProjects.noStringDefault as any);
+        // user chooses No when asked to configure the default build
+        quickPickStub.onCall(3).resolves(SqlProjects.noString as any);
+        sandbox.stub(vscode.window, "showInputBox").resolves("TestProject");
+        sandbox.stub(quickpickHelper, "getSDKStyleProjectInfo").resolves(true);
+
+        await createProjectFromDatabaseQuickpick.createNewProjectFromDatabaseWithQuickpick(
+            mockConnectionInfo,
+            createProjectFromDatabaseCallbackSpy,
+            { preselectedDatabase: "Database" },
+        );
+
+        const databasePickerCalls = quickPickStub
+            .getCalls()
+            .filter((call) => call.args[1]?.title === SqlProjects.selectDatabase);
+        expect(databasePickerCalls, "the database picker should not be shown").to.be.empty;
+        expect(
+            createProjectFromDatabaseCallbackSpy.calledOnce,
+            "createProjectFromDatabaseCallback should have been called",
+        ).to.be.true;
+        expect(createProjectFromDatabaseCallbackSpy.firstCall.args[0].database).to.equal(
+            "Database",
+        );
+    });
+
+    test("Should still show the database picker when the preselected database isn't a user database", async function (): Promise<void> {
+        const createProjectFromDatabaseCallbackSpy = sandbox.stub().resolves();
+
+        sandbox.stub(testUtils.vscodeMssqlIExtension, "connect").resolves("testConnectionURI");
+        sandbox
+            .stub(testUtils.vscodeMssqlIExtension, "listDatabases")
+            .withArgs(sinon.match.any)
+            .resolves(dbList);
+        const quickPickStub = sandbox.stub(vscode.window, "showQuickPick").resolves(undefined);
+
+        await createProjectFromDatabaseQuickpick.createNewProjectFromDatabaseWithQuickpick(
+            mockConnectionInfo,
+            createProjectFromDatabaseCallbackSpy,
+            { preselectedDatabase: constants.master },
+        );
+
+        expect(quickPickStub.calledOnce, "the database picker should be shown").to.be.true;
+        expect(quickPickStub.firstCall.args[1]?.title).to.equal(SqlProjects.selectDatabase);
+        expect(createProjectFromDatabaseCallbackSpy.notCalled).to.be.true;
+    });
 });

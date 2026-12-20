@@ -21,10 +21,20 @@ import { mapExtractTargetEnum } from "./utils";
 import { getSDKStyleProjectInfo } from "./quickpickHelper";
 import { SqlProjects } from "../../constants/locConstants";
 
+/** Options for the create project from database quick pick flow. */
+export interface CreateProjectFromDatabaseQuickpickOptions {
+    /**
+     * Database the flow was launched for (for example from an Object Explorer database node).
+     * When it is one of the connection's user databases, the database picker is skipped.
+     */
+    preselectedDatabase?: string;
+}
+
 /**
  * Create flow for a New Project using only VS Code-native APIs such as QuickPick
  * @param connectionInfo Optional connection info to use instead of prompting the user for a connection
  * @param createProjectFromDatabaseCallback Optional callback function to create the project from the user inputs
+ * @param options Optional settings, such as a database that is already chosen
  */
 export async function createNewProjectFromDatabaseWithQuickpick(
     connectionInfo?: IConnectionInfo,
@@ -33,6 +43,7 @@ export async function createNewProjectFromDatabaseWithQuickpick(
         connectionInfo?: string | IConnectionInfo,
         serverName?: string,
     ) => Promise<void>,
+    options?: CreateProjectFromDatabaseQuickpickOptions,
 ): Promise<void> {
     const vscodeMssqlApi = await getVscodeMssqlApi();
 
@@ -81,11 +92,15 @@ export async function createNewProjectFromDatabaseWithQuickpick(
         dbs.unshift(connectionProfile.database);
     }
 
-    // 2. Select database
-    const selectedDatabase = await vscode.window.showQuickPick(dbs, {
-        title: SqlProjects.selectDatabase,
-        ignoreFocusOut: true,
-    });
+    // 2. Select database, unless the flow was launched for one of this server's databases
+    const preselectedDatabase = options?.preselectedDatabase;
+    const selectedDatabase =
+        preselectedDatabase && dbs.includes(preselectedDatabase)
+            ? preselectedDatabase
+            : await vscode.window.showQuickPick(dbs, {
+                  title: SqlProjects.selectDatabase,
+                  ignoreFocusOut: true,
+              });
     if (!selectedDatabase) {
         // User cancelled
         return undefined;
